@@ -6,11 +6,6 @@ on:
     # 정각(:00)은 GitHub 예약 실행이 몰려 크게 지연되므로 피함
     - cron: '17 11 * * 1-5'
   workflow_dispatch:   # GitHub에서 수동 실행 버튼
-    inputs:
-      clock_out:
-        description: '퇴근 기록이 없을 때 사용할 임의 퇴근 시간 (HH:MM, 비우면 퇴근 기록 필수)'
-        required: false
-        default: '13:00'
 
 jobs:
   attendance:
@@ -40,10 +35,7 @@ jobs:
           JIRA_EMAIL:         ${{ secrets.JIRA_EMAIL }}
           JIRA_PASSWORD:      ${{ secrets.JIRA_PASSWORD }}
           JIRA_ISSUE:         ${{ secrets.JIRA_ISSUE }}
-          WORKLOG_ATTRIBUTE:  ${{ secrets.WORKLOG_ATTRIBUTE }}
-          # 수동 실행 시에만 값이 들어감 (예약 실행은 빈 값 → 실제 퇴근 기록 필요)
-          FALLBACK_CLOCK_OUT: ${{ github.event.inputs.clock_out }}
-        run: node run-once.js
+          WORKLOG_ATTRIBUTE:  ${{ secrets.WORKLOG_ATTRIBUTE }}        run: node run-once.js
 
       - name: 스크린샷 업로드 (오류 시 디버그용)
         if: failure()

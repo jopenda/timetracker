@@ -7,13 +7,7 @@
 
 const { chromium } = require('playwright');
 
-/**
- * @param {object} opts
- * @param {string} opts.email
- * @param {string} opts.password
- * @param {string} [opts.fallbackClockOut]  퇴근 기록이 없을 때 대신 사용할 시간 ("13:00" 등)
- */
-async function getPljekAttendance({ email, password, fallbackClockOut }) {
+async function getPljekAttendance({ email, password }) {
   const browser = await chromium.launch({
     headless: true,
     args: ['--no-sandbox', '--disable-setuid-sandbox']
@@ -50,32 +44,24 @@ async function getPljekAttendance({ email, password, fallbackClockOut }) {
     console.log('  출근 원본:', clockInRaw);
     console.log('  퇴근 원본:', clockOutRaw);
 
-    const clockIn = parseTimeStr(clockInRaw);
-    let   clockOut = parseTimeStr(clockOutRaw);
-    let   clockOutAssumed = false;
+    const clockIn  = parseTimeStr(clockInRaw);
+    const clockOut = parseTimeStr(clockOutRaw);
 
     if (!clockIn) {
       await page.screenshot({ path: 'data/debug_pljec.png', fullPage: true });
       throw new Error(`출근 시간을 파싱할 수 없습니다: "${clockInRaw}"`);
     }
 
-    const noClockOut = !clockOut || !clockOutRaw || clockOutRaw.trim() === '' || clockOutRaw.includes('-');
-    if (noClockOut) {
-      const fallback = parseTimeStr(fallbackClockOut);
-      if (!fallback) {
-        await page.screenshot({ path: 'data/debug_pljec.png', fullPage: true });
-        throw new Error('퇴근 시간이 없습니다. 퇴근 버튼을 먼저 눌러주세요.');
-      }
-      console.warn(`  ⚠️  퇴근 기록 없음 → 임의 퇴근 시간 ${fallback} 사용`);
-      clockOut = fallback;
-      clockOutAssumed = true;
+    if (!clockOut || !clockOutRaw || clockOutRaw.trim() === '' || clockOutRaw.includes('-')) {
+      await page.screenshot({ path: 'data/debug_pljec.png', fullPage: true });
+      throw new Error('퇴근 시간이 없습니다. 퇴근 버튼을 먼저 눌러주세요.');
     }
 
     if (clockOut <= clockIn) {
       throw new Error(`퇴근 시간(${clockOut})이 출근 시간(${clockIn})보다 빠르거나 같습니다.`);
     }
 
-    return { clockIn, clockOut, clockOutAssumed };
+    return { clockIn, clockOut };
 
   } finally {
     await browser.close();

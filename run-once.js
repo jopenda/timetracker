@@ -15,9 +15,7 @@ if (!fs.existsSync('data')) fs.mkdirSync('data');
 async function main() {
   const pljecCreds = {
     email:    process.env.PLJEC_EMAIL,
-    password: process.env.PLJEC_PASSWORD,
-    // 퇴근 기록이 없을 때 사용할 임의 퇴근 시간 (비어 있으면 기존처럼 오류)
-    fallbackClockOut: (process.env.FALLBACK_CLOCK_OUT || '').trim() || undefined
+    password: process.env.PLJEC_PASSWORD
   };
   const jiraCreds = {
     email:    process.env.JIRA_EMAIL,
@@ -53,7 +51,7 @@ async function main() {
     // STEP 1: PLJEC에서 출퇴근 시간 가져오기
     console.log('\n📍 PLJEC에서 출퇴근 시간 가져오는 중...');
     const attendance = await getPljekAttendance(pljecCreds);
-    console.log(`✅ 출근: ${attendance.clockIn} / 퇴근: ${attendance.clockOut}${attendance.clockOutAssumed ? ' (임의 시간)' : ''}`);
+    console.log(`✅ 출근: ${attendance.clockIn} / 퇴근: ${attendance.clockOut}`);
 
     // STEP 2: Jira Timetracker에 Log Work 입력
     console.log('\n📝 Jira에 worklog 입력 중...');
