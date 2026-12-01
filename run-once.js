@@ -15,7 +15,9 @@ if (!fs.existsSync('data')) fs.mkdirSync('data');
 async function main() {
   const pljecCreds = {
     email:    process.env.PLJEC_EMAIL,
-    password: process.env.PLJEC_PASSWORD
+    password: process.env.PLJEC_PASSWORD,
+    // 퇴근 기록이 없을 때 사용할 임의 퇴근 시간 (비어 있으면 기존처럼 오류)
+    fallbackClockOut: (process.env.FALLBACK_CLOCK_OUT || '').trim() || undefined
   };
   const jiraCreds = {
     email:    process.env.JIRA_EMAIL,
@@ -37,11 +39,21 @@ async function main() {
   console.log('🔄 근태 자동화 시작...');
   console.log(`📅 날짜: ${new Date().toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul' })}`);
 
+  // GitHub 예약 실행은 몇 시간씩 늦어질 수 있음.
+  // 18시 이전(KST)에 예약 실행이 시작됐다면 '다음 날'로 밀린 실행이므로
+  // 엉뚱한 날짜의 근태를 기록하지 않도록 중단.
+  const kstHour = Number(new Date().toLocaleString('en-US', { timeZone: 'Asia/Seoul', hour: '2-digit', hour12: false })) % 24;
+  if (process.env.GITHUB_EVENT_NAME === 'schedule' && kstHour < 18) {
+    console.error(`❌ 예약 실행이 지연되어 KST ${kstHour}시에 시작되었습니다. 날짜가 어긋날 수 있어 중단합니다.`);
+    console.error('   필요하면 Actions에서 수동 실행(Run workflow)하세요.');
+    process.exit(1);
+  }
+
   try {
     // STEP 1: PLJEC에서 출퇴근 시간 가져오기
     console.log('\n📍 PLJEC에서 출퇴근 시간 가져오는 중...');
     const attendance = await getPljekAttendance(pljecCreds);
-    console.log(`✅ 출근: ${attendance.clockIn} / 퇴근: ${attendance.clockOut}`);
+    console.log(`✅ 출근: ${attendance.clockIn} / 퇴근: ${attendance.clockOut}${attendance.clockOutAssumed ? ' (임의 시간)' : ''}`);
 
     // STEP 2: Jira Timetracker에 Log Work 입력
     console.log('\n📝 Jira에 worklog 입력 중...');
