@@ -15,7 +15,9 @@ if (!fs.existsSync('data')) fs.mkdirSync('data');
 async function main() {
   const pljecCreds = {
     email:    process.env.PLJEC_EMAIL,
-    password: process.env.PLJEC_PASSWORD
+    password: process.env.PLJEC_PASSWORD,
+    // 수동 실행 시 테스트용으로 지정한 퇴근 시간 (없으면 PLJEC 실제 기록 사용)
+    clockOutOverride: (process.env.CLOCK_OUT_OVERRIDE || '').trim() || undefined
   };
   const jiraCreds = {
     email:    process.env.JIRA_EMAIL,

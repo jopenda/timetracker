@@ -7,7 +7,7 @@
 
 const { chromium } = require('playwright');
 
-async function getPljekAttendance({ email, password }) {
+async function getPljekAttendance({ email, password, clockOutOverride }) {
   const browser = await chromium.launch({
     headless: true,
     args: ['--no-sandbox', '--disable-setuid-sandbox']
@@ -45,14 +45,19 @@ async function getPljekAttendance({ email, password }) {
     console.log('  퇴근 원본:', clockOutRaw);
 
     const clockIn  = parseTimeStr(clockInRaw);
-    const clockOut = parseTimeStr(clockOutRaw);
+    let   clockOut = parseTimeStr(clockOutRaw);
 
     if (!clockIn) {
       await page.screenshot({ path: 'data/debug_pljec.png', fullPage: true });
       throw new Error(`출근 시간을 파싱할 수 없습니다: "${clockInRaw}"`);
     }
 
-    if (!clockOut || !clockOutRaw || clockOutRaw.trim() === '' || clockOutRaw.includes('-')) {
+    if (clockOutOverride) {
+      const override = parseTimeStr(clockOutOverride);
+      if (!override) throw new Error(`지정한 퇴근 시간 형식이 잘못되었습니다: "${clockOutOverride}" (예: 17:30)`);
+      console.warn(`  ⚠️  퇴근 시간 직접 지정: ${override} (PLJEC 기록 "${(clockOutRaw || '').trim()}" 무시)`);
+      clockOut = override;
+    } else if (!clockOut || !clockOutRaw || clockOutRaw.trim() === '' || clockOutRaw.includes('-')) {
       await page.screenshot({ path: 'data/debug_pljec.png', fullPage: true });
       throw new Error('퇴근 시간이 없습니다. 퇴근 버튼을 먼저 눌러주세요.');
     }
