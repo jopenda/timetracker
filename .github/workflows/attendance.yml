@@ -1,10 +1,10 @@
-name: 근태 자동화 (평일 20:17 KST)
+name: 근태 자동화 (평일 22:22 KST)
 
 on:
   schedule:
-    # 20:17 KST = 11:17 UTC, 월~금
+    # 22:22 KST = 13:22 UTC, 월~금
     # 정각(:00)은 GitHub 예약 실행이 몰려 크게 지연되므로 피함
-    - cron: '17 11 * * 1-5'
+    - cron: '22 13 * * 1-5'
   workflow_dispatch:   # GitHub에서 수동 실행 버튼
     inputs:
       clock_out:
