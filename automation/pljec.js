@@ -7,7 +7,10 @@
 
 const { chromium } = require('playwright');
 
-async function getPljekAttendance({ email, password, clockOutOverride }) {
+/**
+ * @param {string} [opts.targetDate]  읽을 날짜 "YYYY-MM-DD" (없으면 대시보드에 처음 뜨는 날짜 = 오늘)
+ */
+async function getPljekAttendance({ email, password, clockOutOverride, targetDate }) {
   const browser = await chromium.launch({
     headless: true,
     args: ['--no-sandbox', '--disable-setuid-sandbox']
@@ -37,6 +40,13 @@ async function getPljekAttendance({ email, password, clockOutOverride }) {
 
     // 대시보드가 로드될 때까지 출근 시간 요소 대기
     await page.waitForSelector('#home2_work_time_from_str', { timeout: 15000 });
+
+    // ── 3. 필요하면 ◀ 버튼으로 원하는 날짜까지 이동 ──────────
+    //   날짜 표시: .home2_workdate  예) "2026.12.16(수)"
+    //   이전 날짜: button.btn-work-date-wrapper.prev
+    if (targetDate) {
+      await moveToDate(page, targetDate);
+    }
 
     const clockInRaw  = await page.textContent('#home2_work_time_from_str');
     const clockOutRaw = await page.textContent('#home2_work_time_to_str');
@@ -71,6 +81,31 @@ async function getPljekAttendance({ email, password, clockOutOverride }) {
   } finally {
     await browser.close();
   }
+}
+
+// ─── 대시보드 날짜를 targetDate("YYYY-MM-DD")로 이동 ─────────
+async function moveToDate(page, targetDate) {
+  const want = targetDate.replace(/-/g, '.');            // "2026.12.16"
+  const shownDate = async () =>
+    ((await page.textContent('.home2_workdate')) || '').trim().slice(0, 10);
+
+  for (let i = 0; i <= 7; i++) {
+    const shown = await shownDate();
+    if (shown === want) {
+      console.log(`  📆 PLJEC 날짜: ${shown}`);
+      await page.waitForTimeout(1000); // 출퇴근 칸 갱신 대기
+      return;
+    }
+    if (i === 7 || !shown || shown < want) break;        // 지나쳤거나 너무 멀면 중단
+
+    await page.click('button.btn-work-date-wrapper.prev');
+    await page.waitForFunction(
+      prev => (document.querySelector('.home2_workdate')?.textContent || '').trim().slice(0, 10) !== prev,
+      shown, { timeout: 10000 }
+    );
+  }
+  await page.screenshot({ path: 'data/debug_pljec.png', fullPage: true });
+  throw new Error(`PLJEC에서 ${targetDate} 날짜로 이동하지 못했습니다. (현재: ${await shownDate()})`);
 }
 
 // ─── 텍스트에서 출퇴근 시간 추출 ────────────────────────────

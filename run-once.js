@@ -37,17 +37,33 @@ async function main() {
   }
 
   console.log('🔄 근태 자동화 시작...');
-  console.log(`📅 날짜: ${new Date().toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul' })}`);
 
-  // GitHub 예약 실행은 몇 시간씩 늦어질 수 있음.
-  // 18시 이전(KST)에 예약 실행이 시작됐다면 '다음 날'로 밀린 실행이므로
-  // 엉뚱한 날짜의 근태를 기록하지 않도록 중단.
-  const kstHour = Number(new Date().toLocaleString('en-US', { timeZone: 'Asia/Seoul', hour: '2-digit', hour12: false })) % 24;
-  if (process.env.GITHUB_EVENT_NAME === 'schedule' && kstHour < 18) {
-    console.error(`❌ 예약 실행이 지연되어 KST ${kstHour}시에 시작되었습니다. 날짜가 어긋날 수 있어 중단합니다.`);
-    console.error('   필요하면 Actions에서 수동 실행(Run workflow)하세요.');
-    process.exit(1);
+  // ── 기록할 날짜 결정 (KST) ─────────────────────────────
+  // 1) 수동 실행에서 날짜(TARGET_DATE)를 지정했으면 그 날짜
+  // 2) 예약 실행이 GitHub 지연으로 다음 날 18시 이전에 시작됐으면 → 전날
+  // 3) 그 외 → 오늘
+  const kstDate = d => d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }); // YYYY-MM-DD
+  const now       = new Date();
+  const today     = kstDate(now);
+  const yesterday = kstDate(new Date(now.getTime() - 24 * 60 * 60 * 1000));
+  const kstHour   = Number(now.toLocaleString('en-US', { timeZone: 'Asia/Seoul', hour: '2-digit', hour12: false })) % 24;
+  const manualDate = (process.env.TARGET_DATE || '').trim();
+
+  let targetDate = today;
+  if (manualDate) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(manualDate) || manualDate > today) {
+      console.error(`❌ 날짜 형식이 잘못되었거나 미래 날짜입니다: "${manualDate}" (예: 2026-12-16)`);
+      process.exit(1);
+    }
+    targetDate = manualDate;
+    console.log(`📅 수동 지정 날짜: ${targetDate}`);
+  } else if (process.env.GITHUB_EVENT_NAME === 'schedule' && kstHour < 18) {
+    targetDate = yesterday;
+    console.log(`⏰ 예약 실행이 지연되어 KST ${kstHour}시에 시작됨 → 전날(${targetDate}) 기록을 작성합니다.`);
+  } else {
+    console.log(`📅 날짜: ${targetDate}`);
   }
+  pljecCreds.targetDate = targetDate;
 
   try {
     // STEP 1: PLJEC에서 출퇴근 시간 가져오기
@@ -57,10 +73,8 @@ async function main() {
 
     // STEP 2: Jira Timetracker에 Log Work 입력
     console.log('\n📝 Jira에 worklog 입력 중...');
-    const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' }); // YYYY-MM-DD
-
     await logWorkToJira(jiraCreds, {
-      date:             today,
+      date:             targetDate,
       startTime:        attendance.clockIn,
       endTime:          attendance.clockOut,
       issue,
@@ -68,7 +82,7 @@ async function main() {
     });
 
     console.log('\n✅ 완료!');
-    console.log(`   이슈: ${issue}`);
+    console.log(`   날짜: ${targetDate} / 이슈: ${issue}`);
     console.log(`   출근: ${attendance.clockIn} → 퇴근: ${attendance.clockOut}`);
     process.exit(0);
 

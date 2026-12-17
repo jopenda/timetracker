@@ -7,6 +7,10 @@ on:
     - cron: '22 13 * * 1-5'
   workflow_dispatch:   # GitHub에서 수동 실행 버튼
     inputs:
+      date:
+        description: '기록할 날짜 (YYYY-MM-DD). 비우면 오늘'
+        required: false
+        default: ''
       clock_out:
         description: '퇴근 시간 직접 지정 (HH:MM, 테스트용). 비우면 PLJEC 실제 퇴근 기록 사용'
         required: false
@@ -43,6 +47,7 @@ jobs:
           WORKLOG_ATTRIBUTE:  ${{ secrets.WORKLOG_ATTRIBUTE }}
           # 수동 실행에서 입력했을 때만 값이 들어감 (예약 실행은 항상 빈 값)
           CLOCK_OUT_OVERRIDE: ${{ github.event.inputs.clock_out }}
+          TARGET_DATE:        ${{ github.event.inputs.date }}
         run: node run-once.js
 
       - name: 스크린샷 업로드 (오류 시 디버그용)
