@@ -50,10 +50,12 @@ jobs:
           TARGET_DATE:        ${{ github.event.inputs.date }}
         run: node run-once.js
 
-      - name: 스크린샷 업로드 (오류 시 디버그용)
-        if: failure()
+      - name: 스크린샷 업로드 (Jira 제출 전후 + 오류 시)
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: debug-screenshots
-          path: data/debug_*.png
+          name: screenshots
+          path: |
+            data/debug_*.png
+            data/jira_*.png
           if-no-files-found: ignore

@@ -1,95 +1,90 @@
 /**
  * Jira Everit Timetracker 에 Log Work를 자동으로 제출합니다.
  *
- * ⚠️  Atlassian Connect 앱은 iframe 내부에서 동작합니다.
- *   로그인 방식(이메일/비밀번호, SSO 등)에 따라 수정이 필요할 수 있습니다.
+ * 실제 화면(2026-12-17 확인)에서 사람이 하는 순서 그대로 입력:
+ *   Log Work 버튼 → Description(PI) → Issue(검색 후 목록 선택)
+ *   → Date → Start → End → Worklog Attributes(PI 입력 후 목록 선택) → Submit
+ *
+ * ⚠️  Atlassian Connect 앱이라 폼은 iframe 안에 있습니다.
+ *    날짜 칸에서 Esc를 누르면 창 전체가 닫히므로 칸 이동은 Tab으로 합니다.
  */
 
 const { chromium } = require('playwright');
 
-const TIMETRACKER_URL =
+const TIMETRACKER_URL = process.env.TIMETRACKER_URL ||
   'https://coasia.atlassian.net/plugins/servlet/ac/org.everit.jira.timetracker.plugin/timetracker-page' +
   '?project.key=SOLSLT&project.id=10105#!/matrix';
 
-async function logWorkToJira(credentials, { date, startTime, endTime, issue, worklogAttribute }) {
+async function logWorkToJira(credentials, { date, startTime, endTime, issue, worklogAttribute, description }) {
+  description = description || worklogAttribute;
+
   const browser = await chromium.launch({
     headless: true,
     args: ['--no-sandbox', '--disable-setuid-sandbox']
   });
-  const context = await browser.newContext();
+  const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
   const page    = await context.newPage();
 
   try {
-    // ── 1. Timetracker 페이지 열기 ──────────────────────────
+    // ── 1. Timetracker 페이지 열기 (+ 로그인) ───────────────
     await page.goto(TIMETRACKER_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
-
-    // ── 2. Atlassian 로그인 처리 ─────────────────────────────
-    if (page.url().includes('/login') || page.url().includes('atlassian.net/login')) {
+    if (page.url().includes('/login') || page.url().includes('id.atlassian.com')) {
       await handleAtlassianLogin(page, credentials);
       await page.goto(TIMETRACKER_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
     }
 
-    // ── 3. 타임트래커 로드 대기 ──────────────────────────────
-    await page.waitForTimeout(3000);
+    // ── 2. Timetracker iframe 찾기 ───────────────────────────
+    const frame = await waitForTimetrackerFrame(page);
 
-    // Timetracker는 iframe 안에서 동작
-    let frame = await waitForTimetrackerFrame(page);
-
-    // ── 4. Log Work 버튼 클릭 ────────────────────────────────
-    await frame.waitForSelector('button:has-text("Log Work"), .btn:has-text("Log Work")', { timeout: 15000 });
-    await frame.click('button:has-text("Log Work"), .btn:has-text("Log Work")');
-    await frame.waitForTimeout(1000);
-
-    // ── 5. 폼 입력 ──────────────────────────────────────────
     console.log(`  날짜: ${date}, 출근: ${startTime}, 퇴근: ${endTime}`);
-    console.log(`  이슈: ${issue}, Worklog Attribute: ${worklogAttribute}`);
+    console.log(`  이슈: ${issue}, Description: ${description}, Worklog Attribute: ${worklogAttribute}`);
 
-    // Issue 필드 (필수)
-    await fillIssueField(frame, issue);
+    // ── 3. Log Work 창 열기 ──────────────────────────────────
+    await frame.getByRole('button', { name: 'Log Work', exact: true }).first().click();
+    const submitBtn = frame.getByRole('button', { name: 'Submit', exact: true }).first();
+    await submitBtn.waitFor({ state: 'visible', timeout: 15000 });
 
-    // Date 필드
-    await fillField(frame, [
-      'input[name="date"]',
-      '#date',
-      'input[placeholder*="date" i]',
-      'input[placeholder*="날짜"]'
-    ], date);
+    // ── 4. 입력 ──────────────────────────────────────────────
+    // Description
+    await typeInto(frame, page, 'Description', description);
 
-    // Start 시간
-    await fillField(frame, [
-      'input[name="start"]',
-      'input[placeholder*="Start" i]',
-      '#start',
-      'input[name="startTime"]'
-    ], startTime);
+    // Issue: 입력 후 자동완성 목록에서 선택
+    await typeInto(frame, page, 'Issue', issue, { tab: false });
+    await pickOption(frame, issue, 'Issue');
 
-    // End 시간
-    await fillField(frame, [
-      'input[name="end"]',
-      'input[placeholder*="End" i]',
-      '#end',
-      'input[name="endTime"]'
-    ], endTime);
+    // Date / Start / End: 입력 후 Tab (Esc 금지)
+    await typeInto(frame, page, 'Date', date, { expect: date });
+    await typeInto(frame, page, 'Start', startTime, { expect: startTime });
+    await typeInto(frame, page, 'End', endTime, { expect: endTime });
 
-    // Worklog Attributes (PI 고정)
-    await fillWorklogAttribute(frame, worklogAttribute);
-
-    // ── 6. Submit ────────────────────────────────────────────
-    await frame.click('button:has-text("Submit"), [type="submit"]');
-    await frame.waitForTimeout(2000);
-
-    // 성공 여부 확인 (에러 메시지가 없으면 성공으로 간주)
-    const errorEl = await frame.$('.error, .alert-danger, [class*="error"]');
-    if (errorEl) {
-      const errMsg = await errorEl.textContent();
-      throw new Error(`폼 제출 오류: ${errMsg}`);
+    const duration = await (await fieldByLabel(frame, 'Duration')).inputValue().catch(() => '');
+    console.log(`  Duration: ${duration}`);
+    if (!duration || duration.trim() === '0m') {
+      throw new Error(`근무 시간이 계산되지 않았습니다 (Duration: "${duration}")`);
     }
 
+    // Worklog Attributes: 입력 후 목록에서 정확히 일치하는 항목 선택
+    await typeInto(frame, page, 'Worklog Attributes', worklogAttribute, { tab: false });
+    await pickOption(frame, worklogAttribute, 'Worklog Attributes', true);
+
+    // ── 5. Submit ────────────────────────────────────────────
+    await page.screenshot({ path: 'data/jira_before_submit.png' });
+    await submitBtn.click();
+
+    // 제출되면 Log Work 창이 닫힘 → Submit 버튼이 사라지는지로 확인
+    try {
+      await submitBtn.waitFor({ state: 'hidden', timeout: 15000 });
+    } catch {
+      const msg = await frame.locator('[class*="error" i], [role="alert"]').allInnerTexts().catch(() => []);
+      throw new Error(`Submit 후에도 창이 닫히지 않았습니다. ${msg.filter(Boolean).join(' / ')}`);
+    }
+
+    await page.waitForTimeout(3000);
+    await page.screenshot({ path: 'data/jira_after_submit.png' });
     console.log('  ✅ Jira Log Work 제출 완료');
 
   } catch (err) {
-    // 디버그 스크린샷
-    await page.screenshot({ path: 'data/debug_jira.png', fullPage: true });
+    await page.screenshot({ path: 'data/debug_jira.png', fullPage: true }).catch(() => {});
     throw new Error(`Jira 오류: ${err.message} (data/debug_jira.png 확인)`);
   } finally {
     await browser.close();
@@ -100,116 +95,84 @@ async function logWorkToJira(credentials, { date, startTime, endTime, issue, wor
 async function handleAtlassianLogin(page, { email, password }) {
   console.log('  🔐 Atlassian 로그인 중...');
 
-  // Step 1: 이메일 입력
-  await page.waitForSelector('#username, input[name="username"], input[type="email"]', { timeout: 10000 });
-  const emailField = page.locator('#username, input[name="username"], input[type="email"]').first();
-  await emailField.fill(email);
+  await page.waitForSelector('#username, input[name="username"], input[type="email"]', { timeout: 20000 });
+  await page.locator('#username, input[name="username"], input[type="email"]').first().fill(email);
+  await page.locator('#login-submit, button:has-text("Continue"), button[type="submit"]').first().click();
 
-  const continueBtn = page.locator('#login-submit, button:has-text("Continue"), button[type="submit"]').first();
-  await continueBtn.click();
+  await page.waitForSelector('#password, input[name="password"]', { timeout: 20000 });
+  await page.locator('#password, input[name="password"]').first().fill(password);
+  await page.locator('#login-submit, button:has-text("Log in"), button[type="submit"]').first().click();
 
-  // Step 2: 비밀번호 입력
-  await page.waitForSelector('#password, input[name="password"]', { timeout: 10000 });
-  const pwField = page.locator('#password, input[name="password"]').first();
-  await pwField.fill(password);
-
-  const loginBtn = page.locator('#login-submit, button:has-text("Log in"), button[type="submit"]').first();
-  await loginBtn.click();
-  await page.waitForNavigation({ waitUntil: 'networkidle', timeout: 15000 });
+  // 로그인 후 Jira로 돌아올 때까지 대기 (2단계 인증 등이 있으면 여기서 실패)
+  await page.waitForURL(u => !/\/login|id\.atlassian\.com/.test(String(u)), { timeout: 30000 })
+    .catch(() => { throw new Error(`Atlassian 로그인 후 진행되지 않습니다 (현재: ${page.url()}). 2단계 인증/추가 확인 화면일 수 있습니다.`); });
   console.log('  ✅ 로그인 완료');
 }
 
-// ─── Timetracker iframe 찾기 ─────────────────────────────
+// ─── Timetracker iframe 찾기: "Log Work" 버튼이 있는 하위 프레임 ──
 async function waitForTimetrackerFrame(page) {
-  // iframe이 로드될 때까지 최대 15초 대기
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 60; i++) {           // 최대 30초
     for (const frame of page.frames()) {
-      if (
-        frame.url().includes('timetracker') ||
-        frame.url().includes('everit') ||
-        frame.url().includes('jira.timetracker')
-      ) {
-        await frame.waitForLoadState('domcontentloaded');
-        return frame;
-      }
+      if (frame === page.mainFrame()) continue;
+      const n = await frame.getByRole('button', { name: 'Log Work', exact: true }).count().catch(() => 0);
+      if (n > 0) return frame;
     }
     await page.waitForTimeout(500);
   }
-  // iframe을 못 찾으면 메인 페이지에서 시도
-  console.warn('  ⚠️  Timetracker iframe을 찾지 못했습니다. 메인 페이지에서 시도합니다.');
-  return page;
+  throw new Error('Timetracker 화면(Log Work 버튼)을 찾지 못했습니다.');
 }
 
-// ─── Issue 필드 (검색 자동완성 처리) ────────────────────────
-async function fillIssueField(frame, issueKey) {
-  const selectors = [
-    'input[name="issue"]',
-    'input[placeholder*="issue" i]',
-    '#issue',
-    '[data-field="issue"] input'
-  ];
+// ─── 라벨 글자로 입력칸 찾기 ──────────────────────────────
+// 화면 라벨: "Description", "Issue*", "Date*", "Start*", "End*", "Duration*", "Worklog Attributes*"
+async function fieldByLabel(frame, label) {
+  const re = new RegExp(`^\\s*${label}\\s*\\*?\\s*$`, 'i');
 
-  for (const sel of selectors) {
-    const el = await frame.$(sel);
-    if (el) {
-      await el.click();
-      await el.fill('');
-      await el.type(issueKey, { delay: 50 });
-      await frame.waitForTimeout(1000);
+  // 1) <label for=...> 로 연결된 경우
+  const byLabel = frame.getByLabel(re).first();
+  if (await byLabel.count().catch(() => 0)) return byLabel;
 
-      // 드롭다운 항목 선택
-      const option = await frame.$(`li:has-text("${issueKey}"), [data-value="${issueKey}"], .suggestion:has-text("${issueKey}")`);
-      if (option) await option.click();
-      return;
-    }
-  }
-  console.warn('  ⚠️  Issue 필드를 찾지 못했습니다.');
+  // 2) 라벨 글자 바로 다음에 오는 입력칸
+  //    "Issue<span>*</span>" 처럼 별표가 따로 붙어도 찾도록, 글자가 일치하는 가장 안쪽 요소 기준
+  const t = `translate(normalize-space(.), '*', '')`;
+  const xp =
+    `xpath=//*[not(self::script) and not(self::style)][${t}='${label}']` +
+    `[not(*[${t}='${label}'])]` +
+    `/following::*[self::input or self::textarea][not(@type='hidden')][1]`;
+  const byText = frame.locator(xp).first();
+  if (await byText.count().catch(() => 0)) return byText;
+
+  throw new Error(`'${label}' 입력칸을 찾지 못했습니다.`);
 }
 
-// ─── Worklog Attributes (PI) ────────────────────────────
-async function fillWorklogAttribute(frame, value) {
-  const selectors = [
-    'select[name*="worklog"]',
-    'select[name*="attribute"]',
-    '[name="worklogAttributeId"]',
-    '[id*="worklogAttr"]'
-  ];
+// ─── 입력칸 클릭 → 전체 선택 → 입력 → (Tab) ──────────────
+async function typeInto(frame, page, label, value, { tab = true, expect } = {}) {
+  const el = await fieldByLabel(frame, label);
+  await el.click();
+  await el.press('Control+A');
+  await el.press('Backspace');
+  await el.pressSequentially(String(value), { delay: 40 });
+  if (tab) await el.press('Tab');
+  await page.waitForTimeout(300);
 
-  for (const sel of selectors) {
-    const el = await frame.$(sel);
-    if (el) {
-      const tag = await el.evaluate(e => e.tagName.toLowerCase());
-      if (tag === 'select') {
-        await frame.selectOption(sel, { label: value });
-      } else {
-        await el.fill(value);
-      }
-      return;
-    }
-  }
-
-  // 텍스트로 검색
-  const inputSel = 'input[placeholder*="attribute" i], input[placeholder*="PI"]';
-  const input    = await frame.$(inputSel);
-  if (input) {
-    await input.fill(value);
-    await frame.waitForTimeout(500);
-    const opt = await frame.$(`li:has-text("${value}"), option:has-text("${value}")`);
-    if (opt) await opt.click();
+  if (expect) {
+    const v = (await el.inputValue().catch(() => '')).trim();
+    if (v !== expect) throw new Error(`'${label}' 값이 "${expect}"로 들어가지 않았습니다 (현재: "${v}")`);
   }
 }
 
-// ─── 일반 필드 채우기 ────────────────────────────────────
-async function fillField(frame, selectors, value) {
-  for (const sel of selectors) {
-    const el = await frame.$(sel);
-    if (el) {
-      await el.fill('');
-      await el.type(value, { delay: 30 });
-      return;
-    }
+// ─── 자동완성 목록에서 항목 선택 ─────────────────────────
+async function pickOption(frame, text, label, exact = false) {
+  const opt = exact
+    ? frame.locator('li, [role="option"], div, span').filter({ hasText: new RegExp(`^\\s*${text}\\s*$`) }).last()
+    : frame.locator('li, [role="option"], div, span').filter({ hasText: text })
+        .filter({ hasNotText: /Favorites|Worked On|Project\/Filter/ }).last();
+  try {
+    await opt.waitFor({ state: 'visible', timeout: 10000 });
+  } catch {
+    throw new Error(`'${label}' 목록에서 "${text}" 항목을 찾지 못했습니다.`);
   }
-  console.warn(`  ⚠️  필드를 찾지 못했습니다: ${selectors[0]} 외`);
+  await opt.click();
+  await frame.waitForTimeout(500);
 }
 
 module.exports = { logWorkToJira };
