@@ -42,7 +42,10 @@ async function getPljekAttendance({ email, password, clockOutOverride, targetDat
     stage = '대시보드 로딩(출근 시간 칸 찾기)';
 
     // 대시보드가 로드될 때까지 출근 시간 요소 대기
-    await page.waitForSelector('#home2_work_time_from_str', { timeout: 15000 });
+    // ⚠️ 새벽처럼 오늘 출근 기록이 아직 없으면 출근 칸이 비어 있어 "숨김" 상태임
+    //    → 보이는지(visible)가 아니라 존재하는지(attached)만 확인하고, 날짜 표시가 뜰 때까지 대기
+    await page.waitForSelector('#home2_work_time_from_str', { state: 'attached', timeout: 15000 });
+    await page.waitForSelector('.home2_workdate', { state: 'visible', timeout: 15000 });
 
     // ── 3. 필요하면 ◀ 버튼으로 원하는 날짜까지 이동 ──────────
     //   날짜 표시: .home2_workdate  예) "2026.12.16(수)"
