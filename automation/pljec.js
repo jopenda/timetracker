@@ -17,6 +17,7 @@ async function getPljekAttendance({ email, password, clockOutOverride, targetDat
   });
   const context = await browser.newContext();
   const page    = await context.newPage();
+  let stage = '로그인 페이지 열기';
 
   try {
     // ── 1. 로그인 페이지 이동 ──────────────────────────────
@@ -24,6 +25,7 @@ async function getPljekAttendance({ email, password, clockOutOverride, targetDat
     await page.goto('https://hr.pljec.cloud/main/login', { waitUntil: 'domcontentloaded', timeout: 60000 });
 
     // 로그인 폼이 있으면 로그인 (선택자 확인 완료)
+    stage = '로그인';
     const loginForm = await page.$('#login_id');
     if (loginForm) {
       await page.fill('#login_id', email);
@@ -37,6 +39,7 @@ async function getPljekAttendance({ email, password, clockOutOverride, targetDat
     //   출근: #home2_work_time_from_str  예) "08:52 AM"
     //   퇴근: #home2_work_time_to_str    예) "05:40 PM"
     await page.waitForTimeout(2000);
+    stage = '대시보드 로딩(출근 시간 칸 찾기)';
 
     // 대시보드가 로드될 때까지 출근 시간 요소 대기
     await page.waitForSelector('#home2_work_time_from_str', { timeout: 15000 });
@@ -45,9 +48,11 @@ async function getPljekAttendance({ email, password, clockOutOverride, targetDat
     //   날짜 표시: .home2_workdate  예) "2026.12.16(수)"
     //   이전 날짜: button.btn-work-date-wrapper.prev
     if (targetDate) {
+      stage = `${targetDate} 날짜로 이동`;
       await moveToDate(page, targetDate);
     }
 
+    stage = '출퇴근 시간 읽기';
     const clockInRaw  = await page.textContent('#home2_work_time_from_str');
     const clockOutRaw = await page.textContent('#home2_work_time_to_str');
 
@@ -78,6 +83,11 @@ async function getPljekAttendance({ email, password, clockOutOverride, targetDat
 
     return { clockIn, clockOut };
 
+  } catch (err) {
+    // 어느 단계에서 실패해도 화면을 남김 (Actions 아티팩트 screenshots)
+    await page.screenshot({ path: 'data/debug_pljec.png', fullPage: true }).catch(() => {});
+    const shown = await page.textContent('.home2_workdate', { timeout: 1000 }).catch(() => null);
+    throw new Error(`PLJEC [${stage}] ${err.message.split('\n')[0]} (URL: ${page.url()}${shown ? `, 화면 날짜: ${shown.trim()}` : ''})`);
   } finally {
     await browser.close();
   }

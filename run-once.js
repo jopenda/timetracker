@@ -6,6 +6,18 @@
 const path = require('path');
 const fs   = require('fs');
 
+// 실패 이유를 GitHub 실행 화면의 Annotations에 표시 (GitHub 로그인 없이도 보임)
+function reportError(msg) {
+  const oneLine = String(msg).replace(/\r?\n/g, ' ');
+  console.error(`❌ ${oneLine}`);
+  if (process.env.GITHUB_ACTIONS) {
+    console.log(`::error title=근태 자동화 실패::${oneLine.replace(/%/g, '%25')}`);
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### ❌ 근태 자동화 실패\n\n${oneLine}\n`);
+    }
+  }
+}
+
 const { getPljekAttendance } = require('./automation/pljec');
 const { logWorkToJira }      = require('./automation/jira');
 
@@ -28,11 +40,11 @@ async function main() {
 
   // 필수값 확인
   if (!pljecCreds.email || !pljecCreds.password) {
-    console.error('❌ PLJEC_EMAIL 또는 PLJEC_PASSWORD 환경변수가 없습니다.');
+    reportError('PLJEC_EMAIL 또는 PLJEC_PASSWORD 환경변수가 없습니다.');
     process.exit(1);
   }
   if (!jiraCreds.email || !jiraCreds.password) {
-    console.error('❌ JIRA_EMAIL 또는 JIRA_PASSWORD 환경변수가 없습니다.');
+    reportError('JIRA_EMAIL 또는 JIRA_PASSWORD 환경변수가 없습니다.');
     process.exit(1);
   }
 
@@ -52,7 +64,7 @@ async function main() {
   let targetDate = today;
   if (manualDate) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(manualDate) || manualDate > today) {
-      console.error(`❌ 날짜 형식이 잘못되었거나 미래 날짜입니다: "${manualDate}" (예: 2026-12-16)`);
+      reportError(`날짜 형식이 잘못되었거나 미래 날짜입니다: "${manualDate}" (예: 2026-12-16)`);
       process.exit(1);
     }
     targetDate = manualDate;
@@ -87,7 +99,7 @@ async function main() {
     process.exit(0);
 
   } catch (err) {
-    console.error('\n❌ 오류 발생:', err.message);
+    reportError(`[${targetDate}] ${err.message}`);
     // 스크린샷이 있으면 경로 출력
     if (fs.existsSync('data/debug_pljec.png'))  console.error('   📸 data/debug_pljec.png 확인');
     if (fs.existsSync('data/debug_jira.png'))   console.error('   📸 data/debug_jira.png 확인');
