@@ -18,6 +18,7 @@ async function getPljekAttendance({ email, password, clockOutOverride, targetDat
   const context = await browser.newContext();
   const page    = await context.newPage();
   let stage = '로그인 페이지 열기';
+  const network = trackRequests(page);
 
   try {
     // ── 1. 로그인 페이지 이동 ──────────────────────────────
@@ -52,8 +53,16 @@ async function getPljekAttendance({ email, password, clockOutOverride, targetDat
     //   이전 날짜: button.btn-work-date-wrapper.prev
     if (targetDate) {
       stage = `${targetDate} 날짜로 이동`;
-      await moveToDate(page, targetDate);
+      await moveToDate(page, targetDate, network);
     }
+
+    // 시간은 날짜 글자보다 늦게 서버에서 도착함 (해외에 있는 GitHub 서버에서는 더 느림)
+    stage = '출퇴근 시간 표시 대기';
+    await network.waitForQuiet();
+    await page.waitForFunction(
+      () => /\d{1,2}:\d{2}/.test(document.querySelector('#home2_work_time_from_str')?.textContent || ''),
+      null, { timeout: 15000 }
+    ).catch(() => {});   // 끝까지 비어 있으면 아래에서 오류 처리
 
     stage = '출퇴근 시간 읽기';
     const clockInRaw  = await page.textContent('#home2_work_time_from_str');
@@ -67,7 +76,7 @@ async function getPljekAttendance({ email, password, clockOutOverride, targetDat
 
     if (!clockIn) {
       await page.screenshot({ path: 'data/debug_pljec.png', fullPage: true });
-      throw new Error(`출근 시간을 파싱할 수 없습니다: "${clockInRaw}"`);
+      throw new Error(`15초를 기다려도 출근 시간이 비어 있습니다: "${clockInRaw}" (휴가·휴일이거나 화면이 로딩되지 않음)`);
     }
 
     if (clockOutOverride) {
@@ -96,8 +105,30 @@ async function getPljekAttendance({ email, password, clockOutOverride, targetDat
   }
 }
 
+// ─── 진행 중인 서버 요청 추적: 1초 동안 요청이 없으면 갱신 완료로 판단 ──
+function trackRequests(page) {
+  const pending = new Set();
+  let lastActivity = Date.now();
+  const isData = r => ['xhr', 'fetch', 'document', 'script'].includes(r.resourceType());
+  const done = r => { if (pending.delete(r)) lastActivity = Date.now(); };
+  page.on('request', r => { if (isData(r)) { pending.add(r); lastActivity = Date.now(); } });
+  page.on('requestfinished', done);
+  page.on('requestfailed', done);
+
+  return {
+    async waitForQuiet(quietMs = 1000, timeoutMs = 15000) {
+      const start = Date.now();
+      lastActivity = start;
+      while (Date.now() - start < timeoutMs) {
+        if (pending.size === 0 && Date.now() - lastActivity >= quietMs) return;
+        await page.waitForTimeout(100);
+      }
+    }
+  };
+}
+
 // ─── 대시보드 날짜를 targetDate("YYYY-MM-DD")로 이동 ─────────
-async function moveToDate(page, targetDate) {
+async function moveToDate(page, targetDate, network) {
   const want = targetDate.replace(/-/g, '.');            // "2026.12.16"
   const shownDate = async () =>
     ((await page.textContent('.home2_workdate')) || '').trim().slice(0, 10);
@@ -106,7 +137,6 @@ async function moveToDate(page, targetDate) {
     const shown = await shownDate();
     if (shown === want) {
       console.log(`  📆 PLJEC 날짜: ${shown}`);
-      await page.waitForTimeout(1000); // 출퇴근 칸 갱신 대기
       return;
     }
     if (i === 7 || !shown || shown < want) break;        // 지나쳤거나 너무 멀면 중단
@@ -116,6 +146,7 @@ async function moveToDate(page, targetDate) {
       prev => (document.querySelector('.home2_workdate')?.textContent || '').trim().slice(0, 10) !== prev,
       shown, { timeout: 10000 }
     );
+    await network.waitForQuiet();   // 이전 날짜의 시간을 잘못 읽지 않도록 응답이 끝날 때까지 대기
   }
   await page.screenshot({ path: 'data/debug_pljec.png', fullPage: true });
   throw new Error(`PLJEC에서 ${targetDate} 날짜로 이동하지 못했습니다. (현재: ${await shownDate()})`);
